@@ -130,7 +130,6 @@ footer { margin-top: 28px; font-size: 12px; color: var(--muted); }
 
 <script>
 const $ = s => document.querySelector(s);
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 
 // Clash Points multiplier za prvý kľúč na obtiažnosti
 const DIFFS = [["Nightmare", 4], ["Brutal", 3], ["Hard", 2], ["Normal", 1]];
@@ -169,7 +168,8 @@ const KEYS = 3; // kľúče na Hydru týždenne
 let plan = {};
 const load = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
-try { plan = JSON.parse(load("hydraPlan", "{}")) || {}; } catch { plan = {}; }
+try { plan = JSON.parse(load("hydraPlan", "{}")); } catch {}
+if (!plan || typeof plan !== "object" || Array.isArray(plan)) plan = {};
 $("#target").value = load("hydraTarget", "1.2B");
 
 function render() {
@@ -183,26 +183,36 @@ function render() {
     const v = parseAmt(plan[d]);
     if (v == null) bad.push(d); else planned += v * mult;
   }
-  const keys = DIFFS.filter(([d]) => plan[d] && parseAmt(plan[d]) != null).length;
+  const keys = DIFFS.filter(([d]) => parseAmt(plan[d]) > 0).length; // „0“ kľúč nespotrebuje
   const left = goal == null ? NaN : Math.max(0, goal - planned);
   $("#goalV").textContent = goal == null ? "?" : fmt(goal);
   $("#planV").textContent = fmt(planned);
   $("#leftV").innerHTML = goal == null ? "?" : left > 0 ? `<span class="l">${fmt(left, true)}</span>` : `<span class="w">splnené</span>`;
 
-  $("#calc").innerHTML = `<tr><th>Obtiažnosť</th><th class="num hide-m">Násobok</th><th>Nahrám</th>
+  // Tabuľka sa postaví raz a potom sa aktualizujú len bunky – keby sa prekresľovala celá,
+  // Tab z poľa (change → render) zahodí input a fokus spadne na <body>.
+  if (!$("#calc").querySelector("[data-plan]")) {
+    $("#calc").innerHTML = `<tr><th>Obtiažnosť</th><th class="num hide-m">Násobok</th><th>Nahrám</th>
       <th class="num hide-m">= body</th><th class="num">Na zvyšok</th><th class="hide-m">Max truhlica</th></tr>` +
-    DIFFS.map(([d, mult]) => {
-      const v = plan[d] ? parseAmt(plan[d]) : null, invalid = !!plan[d] && v == null;
-      const need = left > 0 && !v && keys < KEYS ? fmt(left / mult, true) : "–";
-      const top = CHESTS[d][CHESTS[d].length - 1], got = v ? chestFor(d, v) : null;
-      const chest = !v ? `${top[0]} od ${fmt(top[1])}`
-        : got && got[1] === top[1] ? `<span class="w">✓ ${top[0]}</span>`
-        : `${got ? got[0] : "žiadna"} – na ${top[0]} chýba ${fmt(top[1] - v, true)}`;
-      return `<tr><td><b>${d}</b><span class="mult">×${mult}</span></td><td class="num hide-m">×${mult}</td>
-        <td><input type="text" data-plan="${d}" value="${esc(plan[d] || "")}" placeholder="napr. 200M" aria-invalid="${invalid}"></td>
-        <td class="num hide-m">${invalid ? `<span class="l">neplatné</span>` : v ? fmt(v * mult) : "–"}</td><td class="num"><b>${need}</b></td><td class="hide-m">${chest}</td></tr>`;
-    }).join("");
-  $("#calc").querySelectorAll("[data-plan]").forEach(inp => inp.onchange = () => { plan[inp.dataset.plan] = inp.value.trim(); render(); });
+      DIFFS.map(([d, mult]) => `<tr><td><b>${d}</b><span class="mult">×${mult}</span></td><td class="num hide-m">×${mult}</td>
+        <td><input type="text" data-plan="${d}" placeholder="napr. 200M" aria-label="${d} – poškodenie, ktoré nahrám"></td>
+        <td class="num hide-m" data-pts="${d}"></td><td class="num"><b data-need="${d}"></b></td><td class="hide-m" data-chest="${d}"></td></tr>`).join("");
+    $("#calc").querySelectorAll("[data-plan]").forEach(inp => inp.onchange = () => { plan[inp.dataset.plan] = inp.value.trim(); render(); });
+  }
+  for (const [d, mult] of DIFFS) {
+    const v = plan[d] ? parseAmt(plan[d]) : null, invalid = !!plan[d] && v == null;
+    const need = left > 0 && !v && keys < KEYS ? fmt(left / mult, true) : "–";
+    const top = CHESTS[d][CHESTS[d].length - 1], got = v ? chestFor(d, v) : null;
+    const chest = !v ? `${top[0]} od ${fmt(top[1])}`
+      : got && got[1] === top[1] ? `<span class="w">✓ ${top[0]}</span>`
+      : `${got ? got[0] : "žiadna"} – na ${top[0]} chýba ${fmt(top[1] - v, true)}`;
+    const inp = $(`[data-plan="${d}"]`);
+    if (inp.value !== String(plan[d] || "")) inp.value = plan[d] || "";
+    inp.setAttribute("aria-invalid", String(invalid));
+    $(`[data-pts="${d}"]`).innerHTML = invalid ? `<span class="l">neplatné</span>` : v ? fmt(v * mult) : "–";
+    $(`[data-need="${d}"]`).textContent = need;
+    $(`[data-chest="${d}"]`).innerHTML = chest;
+  }
 
   const over = planned - goal;
   const badNote = bad.length ? `<span class="l">Neplatné číslo pri ${bad.join(", ")} – nepočíta sa.</span> ` : "";
