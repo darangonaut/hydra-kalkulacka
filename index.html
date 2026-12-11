@@ -165,6 +165,7 @@ function fmt(v, up = false) {
 }
 
 // stav – v prehliadači (nič sa nikam neposiela)
+const KEYS = 3; // kľúče na Hydru týždenne
 let plan = {};
 const load = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
@@ -182,6 +183,7 @@ function render() {
     const v = parseAmt(plan[d]);
     if (v == null) bad.push(d); else planned += v * mult;
   }
+  const keys = DIFFS.filter(([d]) => plan[d] && parseAmt(plan[d]) != null).length;
   const left = goal == null ? NaN : Math.max(0, goal - planned);
   $("#goalV").textContent = goal == null ? "?" : fmt(goal);
   $("#planV").textContent = fmt(planned);
@@ -191,7 +193,7 @@ function render() {
       <th class="num hide-m">= body</th><th class="num">Na zvyšok</th><th class="hide-m">Max truhlica</th></tr>` +
     DIFFS.map(([d, mult]) => {
       const v = plan[d] ? parseAmt(plan[d]) : null, invalid = !!plan[d] && v == null;
-      const need = left > 0 && !v ? fmt(left / mult, true) : "–";
+      const need = left > 0 && !v && keys < KEYS ? fmt(left / mult, true) : "–";
       const top = CHESTS[d][CHESTS[d].length - 1], got = v ? chestFor(d, v) : null;
       const chest = !v ? `${top[0]} od ${fmt(top[1])}`
         : got && got[1] === top[1] ? `<span class="w">✓ ${top[0]}</span>`
@@ -204,8 +206,11 @@ function render() {
 
   const over = planned - goal;
   const badNote = bad.length ? `<span class="l">Neplatné číslo pri ${bad.join(", ")} – nepočíta sa.</span> ` : "";
-  $("#calcNote").innerHTML = badNote + (goal == null
+  const keyNote = keys > KEYS ? `<span class="l">Plán počíta s ${keys} kľúčmi, týždenne máš len ${KEYS}.</span> ` : "";
+  $("#calcNote").innerHTML = badNote + keyNote + (goal == null
     ? `<span class="l">Zadaj cieľ ako 300M, 1.2B alebo 1,2B (kladné číslo).</span>`
+    : left > 0 && keys >= KEYS
+    ? `Do cieľa chýba <b>${fmt(left, true)}</b> a ďalší kľúč už nemáš – zvýš poškodenie na naplánovaných.`
     : left > 0
     ? `„Na zvyšok“ = koľko poškodenia nahrať na <b>prvom kľúči</b> danej obtiažnosti, ak by si zvyšok dorobil len tam (zaokrúhlené nahor).`
     : over > 0
