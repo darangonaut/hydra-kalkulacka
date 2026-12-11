@@ -173,7 +173,8 @@ function render() {
     inp.setAttribute("aria-invalid", String(invalid));
     $(`[data-pts="${d}"]`).innerHTML = invalid ? `<span class="l">neplatné</span>` : skipped ? `<s>${fmt(v * mult)}</s>` : v ? fmt(v * mult) : "–";
     const needEl = $(`[data-need="${d}"]`);
-    needEl.textContent = skipped ? "nezapočítané (limit 3 kľúče)" : need;
+    needEl.textContent = skipped ? "nezapočítané" : need;
+    needEl.title = skipped ? "Limit 3 kľúče týždenne" : "";
     needEl.className = skipped ? "l" : "";
     $(`[data-chest="${d}"]`).innerHTML = chest;
   }
