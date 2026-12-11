@@ -15,7 +15,7 @@ Násobok Clash bodov platí len pre prvý kľúč na danej obtiažnosti, ďalš�
 Hranice truhlíc sú komunitné údaje ([ayumilove.net](https://ayumilove.net/raid-shadow-legends-hydra-clan-boss-guide/),
 [hellhades.com](https://hellhades.com/hydra-clan-boss-rewards/)), nie oficiálna tabuľka Plaria.
 
-Jeden súbor `index.html`, bez servera a bez sledovania – nastavenia si pamätá len tvoj prehliadač.
-Spustiť lokálne: otvor `index.html` v prehliadači.
+Statická stránka (`index.html` + výpočty v `calc.js`), bez servera a bez sledovania – nastavenia si pamätá len tvoj prehliadač.
+Spustiť lokálne: otvor `index.html` v prehliadači. Testy výpočtov: `node --test test/calc.test.js`.
 
 RAID: Shadow Legends je ochranná známka Plarium. Neoficiálna komunitná pomôcka.

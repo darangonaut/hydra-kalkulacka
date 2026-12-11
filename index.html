@@ -81,7 +81,7 @@ footer { margin-top: 28px; font-size: 12px; color: var(--muted); }
           <button data-goal="700M">700M</button><button data-goal="1.2B">1,2B</button>
         </div>
         <p class="note">Hranice truhlíc za osobné Clash body: 70M · 280M · 700M · 1,2B.<br>
-        Násobok bodov platí len pre <b>prvý kľúč</b> na danej obtiažnosti – ďalší kľúč na tej istej obtiažnosti dáva ×1.<br>
+        Každé pole v pláne = <b>prvý kľúč</b> na danej obtiažnosti – len pre ten platí násobok bodov, ďalší kľúč na tej istej obtiažnosti dáva ×1 a kalkulačka ho nepočíta.<br>
         Čísla píš ako <b>300M</b>, <b>1.2B</b> alebo <b>1,2B</b>.</p>
       </div>
     </div>
@@ -128,43 +128,11 @@ footer { margin-top: 28px; font-size: 12px; color: var(--muted); }
   <footer>RAID: Shadow Legends je ochranná známka Plarium. Neoficiálna komunitná pomôcka.</footer>
 </main>
 
+<script src="calc.js"></script>
 <script>
 const $ = s => document.querySelector(s);
 
-// Clash Points multiplier za prvý kľúč na obtiažnosti
-const DIFFS = [["Nightmare", 4], ["Brutal", 3], ["Hard", 2], ["Normal", 1]];
-// minimálne poškodenie na Hydra truhlicu (ayumilove.net / hellhades.com), posledná = najvyššia
-const CHESTS = {
-  Normal: [["Novice", 1.67e6], ["Novice", 2.22e6], ["Adept", 4.44e6], ["Warrior", 6.66e6]],
-  Hard: [["Adept", 5.1e6], ["Adept", 6.8e6], ["Warrior", 13.6e6], ["Knight", 20.4e6]],
-  Brutal: [["Warrior", 7.35e6], ["Warrior", 9.8e6], ["Knight", 19.6e6], ["Guardian", 29.4e6]],
-  Nightmare: [["Knight", 9.15e6], ["Guardian", 12.2e6], ["Master", 24.4e6], ["Grandmaster", 36.6e6]],
-};
-const chestFor = (d, dmg) => { let c = null; for (const t of CHESTS[d]) if (dmg >= t[1]) c = t; return c; };
-
-// nezáporné číslo s jedným desatinným oddeľovačom a voliteľnou príponou K/M/B; inak null
-function parseAmt(t) {
-  const m = String(t ?? "").replace(/\s/g, "").replace(",", ".").match(/^(\d+(?:\.\d*)?|\.\d+)([kmb])?$/i);
-  if (!m) return null;
-  const v = Math.round(parseFloat(m[1]) * ({k: 1e3, m: 1e6, b: 1e9}[(m[2] || "").toLowerCase()] || 1));
-  return Number.isFinite(v) ? v : null;
-}
-// up = zaokrúhliť nahor (koľko ešte treba nahrať), aby zobrazené číslo stačilo
-function fmt(v, up = false) {
-  if (!Number.isFinite(v)) return "–";
-  const units = [[1, ""], [1e3, "K"], [1e6, "M"], [1e9, "B"]];
-  let i = 0;
-  while (i < units.length - 1 && Math.abs(v) >= units[i + 1][0]) i++;
-  for (;; i++) {
-    const [d, u] = units[i], x = v / d, f = Math.abs(x) >= 100 ? 1 : 100;
-    const r = (up ? Math.ceil(x * f - 1e-9) : Math.round(x * f)) / f;
-    // 999,6M sa zaokrúhli na 1 000M → zobraziť ako 1B
-    if (Math.abs(r) < 1000 || i === units.length - 1) return r.toLocaleString("sk-SK", {maximumFractionDigits: 2}) + u;
-  }
-}
-
 // stav – v prehliadači (nič sa nikam neposiela)
-const KEYS = 3; // kľúče na Hydru týždenne
 let plan = {};
 const load = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
@@ -174,17 +142,11 @@ $("#target").value = load("hydraTarget", "1.2B");
 
 function render() {
   const raw = $("#target").value.trim(), goal = parseAmt(raw);
-  save("hydraTarget", $("#target").value); save("hydraPlan", JSON.stringify(plan));
+  // neplatný (alebo prázdny) cieľ sa neukladá – ostane posledný platný
+  if (goal != null) save("hydraTarget", $("#target").value);
+  save("hydraPlan", JSON.stringify(plan));
   $("#target").setAttribute("aria-invalid", String(raw !== "" && goal == null));
-  let planned = 0;
-  const bad = [];
-  for (const [d, mult] of DIFFS) {
-    if (!plan[d]) continue;
-    const v = parseAmt(plan[d]);
-    if (v == null) bad.push(d); else planned += v * mult;
-  }
-  const keys = DIFFS.filter(([d]) => parseAmt(plan[d]) > 0).length; // „0“ kľúč nespotrebuje
-  const left = goal == null ? NaN : Math.max(0, goal - planned);
+  const {values, bad, uncounted, keys, planned, left} = totals(plan, goal);
   $("#goalV").textContent = goal == null ? "?" : fmt(goal);
   $("#planV").textContent = fmt(planned);
   $("#leftV").innerHTML = goal == null ? "?" : left > 0 ? `<span class="l">${fmt(left, true)}</span>` : `<span class="w">splnené</span>`;
@@ -192,15 +154,15 @@ function render() {
   // Tabuľka sa postaví raz a potom sa aktualizujú len bunky – keby sa prekresľovala celá,
   // Tab z poľa (change → render) zahodí input a fokus spadne na <body>.
   if (!$("#calc").querySelector("[data-plan]")) {
-    $("#calc").innerHTML = `<tr><th>Obtiažnosť</th><th class="num hide-m">Násobok</th><th>Nahrám</th>
+    $("#calc").innerHTML = `<tr><th>Obtiažnosť</th><th class="num hide-m">Násobok</th><th>Nahrám <span class="note">(1. kľúč)</span></th>
       <th class="num hide-m">= body</th><th class="num">Na zvyšok</th><th class="hide-m">Max truhlica</th></tr>` +
       DIFFS.map(([d, mult]) => `<tr><td><b>${d}</b><span class="mult">×${mult}</span></td><td class="num hide-m">×${mult}</td>
-        <td><input type="text" data-plan="${d}" placeholder="napr. 200M" aria-label="${d} – poškodenie, ktoré nahrám"></td>
+        <td><input type="text" data-plan="${d}" placeholder="napr. 200M" aria-label="${d} – poškodenie, ktoré nahrám na prvom kľúči"></td>
         <td class="num hide-m" data-pts="${d}"></td><td class="num"><b data-need="${d}"></b></td><td class="hide-m" data-chest="${d}"></td></tr>`).join("");
     $("#calc").querySelectorAll("[data-plan]").forEach(inp => inp.onchange = () => { plan[inp.dataset.plan] = inp.value.trim(); render(); });
   }
   for (const [d, mult] of DIFFS) {
-    const v = plan[d] ? parseAmt(plan[d]) : null, invalid = !!plan[d] && v == null;
+    const v = values[d] ?? null, invalid = !!plan[d] && v == null, skipped = uncounted.includes(d);
     const need = left > 0 && !v && keys < KEYS ? fmt(left / mult, true) : "–";
     const top = CHESTS[d][CHESTS[d].length - 1], got = v ? chestFor(d, v) : null;
     const chest = !v ? `${top[0]} od ${fmt(top[1])}`
@@ -209,14 +171,16 @@ function render() {
     const inp = $(`[data-plan="${d}"]`);
     if (inp.value !== String(plan[d] || "")) inp.value = plan[d] || "";
     inp.setAttribute("aria-invalid", String(invalid));
-    $(`[data-pts="${d}"]`).innerHTML = invalid ? `<span class="l">neplatné</span>` : v ? fmt(v * mult) : "–";
-    $(`[data-need="${d}"]`).textContent = need;
+    $(`[data-pts="${d}"]`).innerHTML = invalid ? `<span class="l">neplatné</span>` : skipped ? `<s>${fmt(v * mult)}</s>` : v ? fmt(v * mult) : "–";
+    const needEl = $(`[data-need="${d}"]`);
+    needEl.textContent = skipped ? "nezapočítané (limit 3 kľúče)" : need;
+    needEl.className = skipped ? "l" : "";
     $(`[data-chest="${d}"]`).innerHTML = chest;
   }
 
   const over = planned - goal;
   const badNote = bad.length ? `<span class="l">Neplatné číslo pri ${bad.join(", ")} – nepočíta sa.</span> ` : "";
-  const keyNote = keys > KEYS ? `<span class="l">Plán počíta s ${keys} kľúčmi, týždenne máš len ${KEYS}.</span> ` : "";
+  const keyNote = uncounted.length ? `<span class="l">Vyplnené sú ${keys + uncounted.length} obtiažnosti, týždenne máš len ${KEYS} kľúče – započítané sú ${KEYS} s najviac Clash bodmi, ${uncounted.join(", ")} nezapočítané.</span> ` : "";
   $("#calcNote").innerHTML = badNote + keyNote + (goal == null
     ? `<span class="l">Zadaj cieľ ako 300M, 1.2B alebo 1,2B (kladné číslo).</span>`
     : left > 0 && keys >= KEYS
