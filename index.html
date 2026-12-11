@@ -49,6 +49,7 @@ th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); v
 th { color: var(--muted); font-weight: 500; font-size: 12px; }
 td.num, th.num { text-align: right; white-space: nowrap; }
 td input[type=text] { max-width: 130px; padding: 6px 9px; }
+input[aria-invalid="true"] { border-color: var(--bad); }
 footer { margin-top: 28px; font-size: 12px; color: var(--muted); }
 .grid > * { min-width: 0; }
 .mult { display: none; color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 4px; }
@@ -74,7 +75,7 @@ footer { margin-top: 28px; font-size: 12px; color: var(--muted); }
       <div class="card">
         <h2>Cieľ</h2>
         <label class="f"><span>Koľko Clash bodov chcem mať</span>
-          <input id="target" type="text" value="1.2B" placeholder="napr. 1.2B alebo 700M" inputmode="decimal"></label>
+          <input id="target" type="text" value="1.2B" placeholder="napr. 1.2B alebo 700M"></label>
         <div class="chips">
           <button data-goal="70M">70M</button><button data-goal="280M">280M</button>
           <button data-goal="700M">700M</button><button data-goal="1.2B">1,2B</button>
@@ -142,16 +143,25 @@ const CHESTS = {
 };
 const chestFor = (d, dmg) => { let c = null; for (const t of CHESTS[d]) if (dmg >= t[1]) c = t; return c; };
 
+// nezáporné číslo s jedným desatinným oddeľovačom a voliteľnou príponou K/M/B; inak null
 function parseAmt(t) {
-  const m = String(t || "").replace(/\s/g, "").replace(",", ".").match(/^([\d.]+)([kmb])?$/i);
+  const m = String(t ?? "").replace(/\s/g, "").replace(",", ".").match(/^(\d+(?:\.\d*)?|\.\d+)([kmb])?$/i);
   if (!m) return null;
-  return parseFloat(m[1]) * ({k: 1e3, m: 1e6, b: 1e9}[(m[2] || "").toLowerCase()] || 1);
+  const v = Math.round(parseFloat(m[1]) * ({k: 1e3, m: 1e6, b: 1e9}[(m[2] || "").toLowerCase()] || 1));
+  return Number.isFinite(v) ? v : null;
 }
-function fmt(v) {
-  if (!isFinite(v)) return "–";
-  const a = Math.abs(v);
-  const [d, u] = a >= 1e9 ? [1e9, "B"] : a >= 1e6 ? [1e6, "M"] : a >= 1e3 ? [1e3, "K"] : [1, ""];
-  return (v / d).toLocaleString("sk-SK", {maximumFractionDigits: v / d >= 100 ? 0 : 2}) + u;
+// up = zaokrúhliť nahor (koľko ešte treba nahrať), aby zobrazené číslo stačilo
+function fmt(v, up = false) {
+  if (!Number.isFinite(v)) return "–";
+  const units = [[1, ""], [1e3, "K"], [1e6, "M"], [1e9, "B"]];
+  let i = 0;
+  while (i < units.length - 1 && Math.abs(v) >= units[i + 1][0]) i++;
+  for (;; i++) {
+    const [d, u] = units[i], x = v / d, f = Math.abs(x) >= 100 ? 1 : 100;
+    const r = (up ? Math.ceil(x * f - 1e-9) : Math.round(x * f)) / f;
+    // 999,6M sa zaokrúhli na 1 000M → zobraziť ako 1B
+    if (Math.abs(r) < 1000 || i === units.length - 1) return r.toLocaleString("sk-SK", {maximumFractionDigits: 2}) + u;
+  }
 }
 
 // stav – v prehliadači (nič sa nikam neposiela)
@@ -162,35 +172,45 @@ try { plan = JSON.parse(load("hydraPlan", "{}")) || {}; } catch { plan = {}; }
 $("#target").value = load("hydraTarget", "1.2B");
 
 function render() {
-  const goal = parseAmt($("#target").value), have = 0;
+  const raw = $("#target").value.trim(), goal = parseAmt(raw);
   save("hydraTarget", $("#target").value); save("hydraPlan", JSON.stringify(plan));
-  if (goal == null) { $("#goalV").textContent = "?"; return; }
+  $("#target").setAttribute("aria-invalid", String(raw !== "" && goal == null));
   let planned = 0;
-  for (const [d, mult] of DIFFS) { const v = parseAmt(plan[d]); if (v) planned += v * mult; }
-  const left = Math.max(0, goal - have - planned);
-  $("#goalV").textContent = fmt(goal);
-  $("#planV").textContent = fmt(have + planned);
-  $("#leftV").innerHTML = left > 0 ? `<span class="l">${fmt(left)}</span>` : `<span class="w">splnené</span>`;
+  const bad = [];
+  for (const [d, mult] of DIFFS) {
+    if (!plan[d]) continue;
+    const v = parseAmt(plan[d]);
+    if (v == null) bad.push(d); else planned += v * mult;
+  }
+  const left = goal == null ? NaN : Math.max(0, goal - planned);
+  $("#goalV").textContent = goal == null ? "?" : fmt(goal);
+  $("#planV").textContent = fmt(planned);
+  $("#leftV").innerHTML = goal == null ? "?" : left > 0 ? `<span class="l">${fmt(left, true)}</span>` : `<span class="w">splnené</span>`;
 
   $("#calc").innerHTML = `<tr><th>Obtiažnosť</th><th class="num hide-m">Násobok</th><th>Nahrám</th>
       <th class="num hide-m">= body</th><th class="num">Na zvyšok</th><th class="hide-m">Max truhlica</th></tr>` +
     DIFFS.map(([d, mult]) => {
-      const v = parseAmt(plan[d]);
-      const need = left > 0 && !v ? fmt(left / mult) : "–";
+      const v = plan[d] ? parseAmt(plan[d]) : null, invalid = !!plan[d] && v == null;
+      const need = left > 0 && !v ? fmt(left / mult, true) : "–";
       const top = CHESTS[d][CHESTS[d].length - 1], got = v ? chestFor(d, v) : null;
       const chest = !v ? `${top[0]} od ${fmt(top[1])}`
         : got && got[1] === top[1] ? `<span class="w">✓ ${top[0]}</span>`
-        : `${got ? got[0] : "žiadna"} – na ${top[0]} chýba ${fmt(top[1] - v)}`;
+        : `${got ? got[0] : "žiadna"} – na ${top[0]} chýba ${fmt(top[1] - v, true)}`;
       return `<tr><td><b>${d}</b><span class="mult">×${mult}</span></td><td class="num hide-m">×${mult}</td>
-        <td><input type="text" data-plan="${d}" value="${esc(plan[d] || "")}" placeholder="napr. 200M" inputmode="decimal"></td>
-        <td class="num hide-m">${v ? fmt(v * mult) : "–"}</td><td class="num"><b>${need}</b></td><td class="hide-m">${chest}</td></tr>`;
+        <td><input type="text" data-plan="${d}" value="${esc(plan[d] || "")}" placeholder="napr. 200M" aria-invalid="${invalid}"></td>
+        <td class="num hide-m">${invalid ? `<span class="l">neplatné</span>` : v ? fmt(v * mult) : "–"}</td><td class="num"><b>${need}</b></td><td class="hide-m">${chest}</td></tr>`;
     }).join("");
   $("#calc").querySelectorAll("[data-plan]").forEach(inp => inp.onchange = () => { plan[inp.dataset.plan] = inp.value.trim(); render(); });
 
-  const over = have + planned - goal;
-  $("#calcNote").innerHTML = left > 0
-    ? `„Na zvyšok“ = koľko poškodenia nahrať na <b>prvom kľúči</b> danej obtiažnosti, ak by si zvyšok dorobil len tam.`
-    : `Plán dá <b>${fmt(have + planned)}</b> bodov – o ${fmt(over)} viac ako cieľ.`;
+  const over = planned - goal;
+  const badNote = bad.length ? `<span class="l">Neplatné číslo pri ${bad.join(", ")} – nepočíta sa.</span> ` : "";
+  $("#calcNote").innerHTML = badNote + (goal == null
+    ? `<span class="l">Zadaj cieľ ako 300M, 1.2B alebo 1,2B (kladné číslo).</span>`
+    : left > 0
+    ? `„Na zvyšok“ = koľko poškodenia nahrať na <b>prvom kľúči</b> danej obtiažnosti, ak by si zvyšok dorobil len tam (zaokrúhlené nahor).`
+    : over > 0
+    ? `Plán dá <b>${fmt(planned)}</b> bodov – o ${fmt(over)} viac ako cieľ.`
+    : `Plán dá presne cieľ – <b>${fmt(planned)}</b> bodov.`);
 
   $("#chests").innerHTML = `<tr><th>Obtiažnosť</th><th>Truhlice (od poškodenia)</th><th class="num">Max truhlica</th></tr>` +
     DIFFS.map(([d]) => {
